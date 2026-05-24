@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="ru" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ЕГЭ Тренажёр — Подготовка к экзамену</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            surface: { DEFAULT: '#0f1419', light: '#1a2332', card: '#15202b' },
+            accent: { blue: '#3b82f6', green: '#10b981', teal: '#14b8a6' },
+          },
+          fontFamily: {
+            sans: ['"Segoe UI"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    .streak-cell { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+    .streak-cell:hover { transform: scale(1.35); z-index: 10; }
+    .nav-item { transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease; }
+    .nav-item.active { background: linear-gradient(90deg, rgba(59,130,246,0.2), transparent); border-left: 3px solid #3b82f6; }
+    .task-row { transition: background 0.2s ease; }
+    .task-row:hover { background: rgba(59, 130, 246, 0.06); }
+    .task-row.selected { background: rgba(59, 130, 246, 0.12); }
+    .filter-btn { transition: all 0.2s ease; }
+    .filter-btn.is-active { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45), 0 4px 14px rgba(59, 130, 246, 0.15); transform: scale(1.03); }
+    .filter-btn.is-active[data-filter-type="easy"] { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.45), 0 4px 14px rgba(16, 185, 129, 0.12); }
+    .filter-btn.is-active[data-filter-type="medium"] { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45), 0 4px 14px rgba(245, 158, 11, 0.12); }
+    .filter-btn.is-active[data-filter-type="hard"] { box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.45), 0 4px 14px rgba(244, 63, 94, 0.12); }
+    .view-panel { animation: viewFadeIn 0.35s ease forwards; }
+    @keyframes viewFadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    #task-solver {
+      height: calc(100vh - 73px);
+      opacity: 0;
+      transform: translateX(24px);
+      pointer-events: none;
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    #task-solver.solver-visible {
+      opacity: 1;
+      transform: translateX(0);
+      pointer-events: auto;
+    }
+    #main-content.view-exit { animation: viewFadeOut 0.2s ease forwards; }
+    @keyframes viewFadeOut {
+      from { opacity: 1; transform: translateY(0); }
+      to { opacity: 0; transform: translateY(-6px); }
+    }
+    .toast-shake { animation: shake 0.45s ease; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-4px); }
+      40% { transform: translateX(4px); }
+      60% { transform: translateX(-3px); }
+      80% { transform: translateX(3px); }
+    }
+    .subject-btn { transition: all 0.25s ease; }
+    .subject-btn.is-active { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.5); }
+    .avatar-option { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .avatar-option.is-selected { box-shadow: 0 0 0 3px #3b82f6; transform: scale(1.08); }
+    .code-editor {
+      font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      tab-size: 4;
+    }
+    .python-console { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  </style>
+</head>
+<body class="h-full bg-surface text-slate-200 font-sans antialiased">
+
+  <div class="flex h-full min-h-screen">
+    <!-- Sidebar -->
+    <aside class="w-64 flex-shrink-0 bg-surface-light border-r border-slate-700/50 flex flex-col">
+      <div class="p-5 border-b border-slate-700/50">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-accent-blue to-accent-teal flex items-center justify-center font-bold text-white text-lg shadow-lg shadow-blue-500/20">
+            Е
+          </div>
+          <div>
+            <h1 class="font-bold text-white tracking-tight">ЕГЭ Тренажёр</h1>
+            <p class="text-xs text-slate-400" id="sidebar-subject-label">Информатика · 2026</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-4 pb-3">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2 px-1">Предмет</p>
+        <div class="flex gap-1 p-1 rounded-lg bg-surface/80 border border-slate-700/50" id="subject-switcher">
+          <button type="button" data-subject="informatics" class="subject-btn is-active flex-1 py-2 px-2 rounded-md text-xs font-medium text-white bg-accent-blue/30 border border-accent-blue/40">
+            💻 Информатика
+          </button>
+          <button type="button" data-subject="math" class="subject-btn flex-1 py-2 px-2 rounded-md text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-700/30 border border-transparent">
+            📐 Математика
+          </button>
+        </div>
+      </div>
+
+      <nav class="flex-1 p-3 space-y-1" id="sidebar-nav">
+        <button data-view="tasks" class="nav-item active w-full flex items-center gap-3 px-4 py-3 rounded-r-lg text-left text-sm font-medium text-white hover:bg-slate-700/30 transition">
+          <svg class="w-5 h-5 text-accent-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          Задачи
+        </button>
+        <button data-view="rating" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-r-lg text-left text-sm font-medium text-slate-300 hover:bg-slate-700/30 transition">
+          <svg class="w-5 h-5 text-accent-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+          Рейтинг
+        </button>
+        <button data-view="profile" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-r-lg text-left text-sm font-medium text-slate-300 hover:bg-slate-700/30 transition">
+          <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+          Мой профиль
+        </button>
+      </nav>
+
+      <div class="p-4 border-t border-slate-700/50">
+        <div class="flex items-center gap-3 px-2">
+          <div id="sidebar-avatar" class="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-600 to-teal-500 flex items-center justify-center text-lg shrink-0">🤖</div>
+          <div class="min-w-0">
+            <p id="sidebar-nickname" class="text-sm font-medium text-white truncate">Гость</p>
+            <p id="sidebar-grade" class="text-xs text-slate-400">Не указан</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <main class="flex-1 overflow-y-auto">
+      <!-- Header -->
+      <header class="sticky top-0 z-20 bg-surface/90 backdrop-blur-md border-b border-slate-700/50 px-8 py-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-semibold text-white" id="page-title">Панель управления</h2>
+            <p class="text-sm text-slate-400 mt-0.5" id="page-subtitle">Добро пожаловать! Продолжайте подготовку к ЕГЭ.</p>
+          </div>
+          <button id="header-action-btn" class="hidden px-4 py-2 rounded-lg border border-slate-600/50 hover:bg-slate-700/30 text-slate-300 text-sm font-medium transition">
+            ← К списку задач
+          </button>
+        </div>
+      </header>
+
+      <div class="p-8 space-y-8 view-panel" id="main-content">
+        <!-- Dashboard stats -->
+        <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <!-- Elo Rating -->
+          <div class="lg:col-span-1 bg-surface-card rounded-xl border border-slate-700/50 p-6 shadow-xl">
+            <div class="flex items-start justify-between">
+              <div>
+                <p class="text-sm font-medium text-slate-400 uppercase tracking-wider">Рейтинг Elo</p>
+                <p class="text-4xl font-bold text-white mt-2 transition-all duration-300" id="elo-rating">0</p>
+                <p class="text-sm text-slate-500 mt-2" id="elo-hint">Решайте задачи, чтобы заработать очки</p>
+              </div>
+              <div class="w-14 h-14 rounded-xl bg-blue-500/10 flex items-center justify-center">
+                <svg class="w-8 h-8 text-accent-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
+              </div>
+            </div>
+            <div class="mt-6 pt-4 border-t border-slate-700/50 grid grid-cols-3 gap-4 text-center">
+              <div>
+                <p class="text-lg font-semibold text-white" id="stat-solved-total">0</p>
+                <p class="text-xs text-slate-500">Решено</p>
+              </div>
+              <div>
+                <p class="text-lg font-semibold text-white" id="stat-accuracy">—</p>
+                <p class="text-xs text-slate-500">Точность</p>
+              </div>
+              <div>
+                <p class="text-lg font-semibold text-white" id="stat-total-tasks">5</p>
+                <p class="text-xs text-slate-500">Всего задач</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Daily Streak -->
+          <div class="lg:col-span-2 bg-surface-card rounded-xl border border-slate-700/50 p-6 shadow-xl">
+            <div class="flex items-start justify-between mb-4">
+              <div>
+                <p class="text-sm font-medium text-slate-400 uppercase tracking-wider">Дни подряд</p>
+                <p class="text-3xl font-bold text-white mt-1">
+                  <span id="streak-count">0</span>
+                  <span class="text-lg font-normal text-slate-400">дней</span>
+                </p>
+                <p class="text-sm text-slate-500 mt-1">Лучшая серия: <span id="best-streak">0</span> дней</p>
+              </div>
+              <div class="flex items-center gap-2 text-sm text-slate-400">
+                <span class="w-3 h-3 rounded-sm bg-slate-700"></span> нет
+                <span class="w-3 h-3 rounded-sm bg-emerald-900/50"></span> мало
+                <span class="w-3 h-3 rounded-sm bg-emerald-600"></span> много
+              </div>
+            </div>
+            <div id="streak-grid" class="overflow-x-auto pb-2"></div>
+            <p class="text-xs text-slate-500 mt-3" id="streak-summary">За последние 12 недель: 0 активных дней</p>
+          </div>
+        </section>
+
+        <!-- Quick stats row -->
+        <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div class="bg-surface-card/80 rounded-lg border border-slate-700/40 px-4 py-3 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center text-accent-green font-bold">✓</div>
+            <div>
+              <p class="text-2xl font-bold text-white" id="stat-today-solved">0</p>
+              <p class="text-xs text-slate-400">Сегодня решено</p>
+            </div>
+          </div>
+          <div class="bg-surface-card/80 rounded-lg border border-slate-700/40 px-4 py-3 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg bg-blue-500/10 flex items-center justify-center text-accent-blue font-bold">№</div>
+            <div>
+              <p class="text-2xl font-bold text-white" id="stat-task-types">5</p>
+              <p class="text-xs text-slate-400">Типов заданий</p>
+            </div>
+          </div>
+          <div class="bg-surface-card/80 rounded-lg border border-slate-700/40 px-4 py-3 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400 font-bold">★</div>
+            <div>
+              <p class="text-2xl font-bold text-white" id="stat-remaining">5</p>
+              <p class="text-xs text-slate-400">Осталось решить</p>
+            </div>
+          </div>
+          <div class="bg-surface-card/80 rounded-lg border border-slate-700/40 px-4 py-3 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400 font-bold">🔥</div>
+            <div>
+              <p class="text-2xl font-bold text-white" id="stat-best-streak">0</p>
+              <p class="text-xs text-slate-400">Лучший стрик</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Task list -->
+        <section class="bg-surface-card rounded-xl border border-slate-700/50 shadow-xl overflow-hidden">
+          <div class="px-6 py-5 border-b border-slate-700/50">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h3 class="text-lg font-semibold text-white">Список задач</h3>
+                <p class="text-sm text-slate-400 mt-0.5">Фильтруйте по номеру задания ЕГЭ и сложности</p>
+              </div>
+              <div class="relative">
+                <input
+                  type="search"
+                  id="search-input"
+                  placeholder="Поиск по названию..."
+                  class="w-full sm:w-64 pl-10 pr-4 py-2 rounded-lg bg-surface border border-slate-600/50 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 focus:border-accent-blue"
+                />
+                <svg class="absolute left-3 top-2.5 w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+              </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="mt-5 space-y-4">
+              <div>
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">Номер задания ЕГЭ</p>
+                <div class="flex flex-wrap gap-2" id="task-number-filters"></div>
+              </div>
+              <div>
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">Сложность</p>
+                <div class="flex flex-wrap gap-2" id="difficulty-filters"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-700/50 bg-surface/50">
+                  <th class="px-6 py-3 font-medium w-16">#</th>
+                  <th class="px-6 py-3 font-medium">Задача</th>
+                  <th class="px-6 py-3 font-medium">Задание</th>
+                  <th class="px-6 py-3 font-medium">Сложность</th>
+                  <th class="px-6 py-3 font-medium">Статус</th>
+                  <th class="px-6 py-3 font-medium w-24"></th>
+                </tr>
+              </thead>
+              <tbody id="task-table-body"></tbody>
+            </table>
+          </div>
+
+          <div class="px-6 py-4 border-t border-slate-700/50 flex items-center justify-between text-sm text-slate-400">
+            <span id="task-count-label">Показано 0 задач</span>
+            <div class="flex gap-2">
+              <button class="px-3 py-1 rounded border border-slate-600/50 hover:bg-slate-700/30 transition disabled:opacity-40" disabled>← Назад</button>
+              <button class="px-3 py-1 rounded border border-slate-600/50 hover:bg-slate-700/30 transition">Вперёд →</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Split-screen: решение задачи -->
+      <div id="task-solver" class="hidden flex flex-col" aria-hidden="true">
+        <div class="flex flex-1 min-h-0 divide-x divide-slate-700/50">
+          <section class="w-1/2 overflow-y-auto p-8 bg-surface-card/30">
+            <div class="flex flex-wrap items-center gap-2 mb-4">
+              <span id="solver-task-badge" class="inline-flex px-2 py-0.5 rounded text-xs font-medium bg-blue-500/10 text-accent-blue border border-blue-500/20"></span>
+              <span id="solver-diff-badge" class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium border"></span>
+              <span id="solver-points-badge" class="text-xs text-slate-500"></span>
+            </div>
+            <h3 class="text-lg font-semibold text-white mb-4" id="solver-title"></h3>
+            <div class="prose prose-invert max-w-none text-slate-300 text-sm leading-relaxed whitespace-pre-wrap" id="solver-text"></div>
+          </section>
+          <section class="w-1/2 overflow-y-auto p-8 flex flex-col" id="solver-workspace">
+            <div id="python-workspace" class="hidden mb-6">
+              <div class="flex items-center justify-between mb-2">
+                <h4 class="text-sm font-medium text-slate-400 uppercase tracking-wider">Редактор Python</h4>
+                <span id="pyodide-status" class="text-xs text-slate-500">Pyodide: загрузка...</span>
+              </div>
+              <textarea id="code-editor" rows="12" spellcheck="false" class="code-editor w-full px-4 py-3 rounded-lg bg-[#0d1117] border border-slate-600/50 text-emerald-300 focus:outline-none focus:ring-2 focus:ring-accent-teal/50 resize-y min-h-[200px]"
+                placeholder="# Напишите код на Python&#10;print('Привет, ЕГЭ!')"></textarea>
+              <button type="button" id="run-code-btn"
+                class="mt-3 w-full py-2.5 rounded-lg bg-accent-teal hover:bg-teal-600 text-white text-sm font-medium transition shadow-lg shadow-teal-500/20 flex items-center justify-center gap-2">
+                <span>▶</span> Запустить код
+              </button>
+              <div class="mt-3 rounded-lg border border-slate-700/50 bg-[#0d1117] overflow-hidden">
+                <div class="px-3 py-1.5 border-b border-slate-700/50 text-xs text-slate-500 uppercase tracking-wider">Консоль</div>
+                <pre id="python-console" class="python-console p-3 text-slate-300 min-h-[80px] max-h-40 overflow-y-auto whitespace-pre-wrap">Вывод программы появится здесь...</pre>
+              </div>
+            </div>
+
+            <h4 class="text-sm font-medium text-slate-400 uppercase tracking-wider mb-3">Финальный ответ</h4>
+            <input type="text" id="answer-input" placeholder="Введите ответ для проверки..."
+              class="w-full px-4 py-3 rounded-lg bg-surface border border-slate-600/50 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 focus:border-accent-blue mb-4" />
+            <button id="check-answer-btn"
+              class="w-full py-3 rounded-lg bg-accent-blue hover:bg-blue-600 text-white font-medium transition shadow-lg shadow-blue-500/25 mb-4">
+              Проверить ответ
+            </button>
+            <div id="answer-feedback" class="hidden rounded-lg px-4 py-3 text-sm font-medium mb-4"></div>
+            <div id="solution-block" class="hidden flex-1 min-h-0">
+              <h4 class="text-sm font-medium text-accent-green uppercase tracking-wider mb-2">Разбор решения</h4>
+              <div class="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm text-slate-300 leading-relaxed whitespace-pre-wrap" id="solver-solution"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Placeholder views (hidden by default) -->
+      <div id="view-rating" class="hidden view-panel p-8">
+        <div class="max-w-2xl mx-auto text-center py-16">
+          <div class="w-20 h-20 mx-auto rounded-2xl bg-accent-green/10 flex items-center justify-center mb-6">
+            <svg class="w-10 h-10 text-accent-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+          </div>
+          <h3 class="text-2xl font-bold text-white">Таблица рейтинга</h3>
+          <p class="text-slate-400 mt-2">Раздел в разработке. Соревнуйтесь с одноклассниками по Elo.</p>
+        </div>
+      </div>
+
+      <div id="view-profile" class="hidden view-panel p-8 space-y-8">
+        <!-- Авторизация -->
+        <div id="auth-section" class="max-w-md mx-auto bg-surface-card rounded-xl border border-slate-700/50 p-8">
+          <h3 class="text-lg font-bold text-white mb-1">Вход в аккаунт</h3>
+          <p class="text-sm text-slate-400 mb-6">Пожалуйста, авторизуйтесь для сохранения прогресса в облаке.</p>
+          <div class="flex gap-2 mb-4 p-1 rounded-lg bg-surface border border-slate-700/50">
+            <button type="button" id="auth-tab-login" class="auth-tab flex-1 py-2 text-sm font-medium rounded-md text-white bg-accent-blue/30">Вход</button>
+            <button type="button" id="auth-tab-register" class="auth-tab flex-1 py-2 text-sm font-medium rounded-md text-slate-400 hover:text-white">Регистрация</button>
+          </div>
+          <form id="auth-form" class="space-y-4">
+            <div>
+              <label for="auth-email" class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Email</label>
+              <input type="email" id="auth-email" required placeholder="you@example.com"
+                class="w-full px-4 py-2.5 rounded-lg bg-surface border border-slate-600/50 text-white focus:outline-none focus:ring-2 focus:ring-accent-blue/50" />
+            </div>
+            <div>
+              <label for="auth-password" class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Пароль</label>
+              <input type="password" id="auth-password" required minlength="6" placeholder="минимум 6 символов"
+                class="w-full px-4 py-2.5 rounded-lg bg-surface border border-slate-600/50 text-white focus:outline-none focus:ring-2 focus:ring-accent-blue/50" />
+            </div>
+            <p id="auth-error" class="hidden text-sm text-rose-400"></p>
+            <p id="auth-success" class="hidden text-sm text-accent-green"></p>
+            <button type="submit" id="auth-submit-btn"
+              class="w-full py-2.5 rounded-lg bg-accent-blue hover:bg-blue-600 text-white font-medium transition">Войти</button>
+          </form>
+        </div>
+
+        <!-- Профиль (после входа) -->
+        <div id="profile-authenticated" class="hidden max-w-3xl mx-auto space-y-8">
+          <div class="bg-surface-card rounded-xl border border-slate-700/50 p-8">
+            <div class="flex items-center justify-between mb-6">
+              <div class="flex items-center gap-5">
+                <div id="profile-avatar" class="w-20 h-20 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-500 flex items-center justify-center text-4xl shrink-0">🤖</div>
+                <div>
+                  <h3 class="text-xl font-bold text-white" id="profile-display-name">Гость</h3>
+                  <p class="text-slate-400" id="profile-display-grade">Не указан</p>
+                  <p class="text-xs text-slate-500 mt-1" id="profile-email"></p>
+                </div>
+              </div>
+              <button type="button" id="logout-btn" class="px-4 py-2 rounded-lg border border-slate-600/50 text-sm text-slate-300 hover:bg-slate-700/30 transition">Выйти</button>
+            </div>
+            <p id="profile-streak-message" class="text-lg font-semibold text-amber-400 mb-6">🔥 Огненный стрик: 0 дней подряд!</p>
+            <dl class="space-y-4 text-sm mb-8">
+              <div class="flex justify-between py-2 border-b border-slate-700/50"><dt class="text-slate-400">Рейтинг Elo</dt><dd class="font-semibold text-white text-lg" id="profile-score">0</dd></div>
+              <div class="flex justify-between py-2 border-b border-slate-700/50"><dt class="text-slate-400">Решено задач</dt><dd class="font-semibold text-white" id="profile-solved-count">0</dd></div>
+              <div class="flex justify-between py-2"><dt class="text-slate-400">Цель на экзамен</dt><dd class="font-semibold text-accent-green">100 баллов</dd></div>
+            </dl>
+
+            <div class="border-t border-slate-700/50 pt-6 space-y-6">
+              <div>
+                <label class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-3">Аватар</label>
+                <div id="avatar-picker" class="flex flex-wrap gap-3"></div>
+              </div>
+              <form id="profile-form" class="space-y-4">
+                <div>
+                  <label for="profile-nickname" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">Никнейм</label>
+                  <input type="text" id="profile-nickname" maxlength="32" placeholder="Введите имя..."
+                    class="w-full px-4 py-2.5 rounded-lg bg-surface border border-slate-600/50 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 transition" />
+                </div>
+                <div>
+                  <label for="profile-grade" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">Класс</label>
+                  <select id="profile-grade"
+                    class="w-full px-4 py-2.5 rounded-lg bg-surface border border-slate-600/50 text-white focus:outline-none focus:ring-2 focus:ring-accent-blue/50 transition">
+                    <option value="">Не указан</option>
+                    <option value="10">10 класс</option>
+                    <option value="11">11 класс</option>
+                    <option value="graduate">Выпускник</option>
+                  </select>
+                </div>
+                <button type="submit"
+                  class="w-full py-2.5 rounded-lg bg-accent-blue hover:bg-blue-600 text-white text-sm font-medium transition shadow-lg shadow-blue-500/20">
+                  Сохранить изменения
+                </button>
+                <p id="profile-save-toast" class="hidden text-sm text-accent-green text-center">✓ Профиль сохранён в Supabase</p>
+              </form>
+            </div>
+          </div>
+          <div class="bg-surface-card rounded-xl border border-slate-700/50 p-6 shadow-xl">
+            <div class="flex items-start justify-between mb-4">
+              <div>
+                <p class="text-sm font-medium text-slate-400 uppercase tracking-wider">Активность</p>
+                <p class="text-2xl font-bold text-white mt-1"><span id="profile-streak-display">0</span> <span class="text-lg font-normal text-slate-400">дней подряд</span></p>
+              </div>
+              <div class="flex items-center gap-2 text-xs text-slate-400">
+                <span class="w-3 h-3 rounded-sm bg-slate-700"></span> нет
+                <span class="w-3 h-3 rounded-sm bg-emerald-900/50"></span> мало
+                <span class="w-3 h-3 rounded-sm bg-emerald-600"></span> много
+              </div>
+            </div>
+            <div id="profile-streak-grid" class="overflow-x-auto pb-2"></div>
+            <p class="text-xs text-slate-500 mt-3" id="profile-streak-summary"></p>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // ═══════════════════════════════════════════════════════════════
+    //  ЕГЭ Тренажёр — логика приложения
+    // ═══════════════════════════════════════════════════════════════
+
+    const SUPABASE_URL = 'https://kifiqwwzvvzrcpwllwns.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_nJOe0jh4icrfbAcMuIgb2w_KflAbnvA';
+
+    const AVATARS = [
+      { id: 'robot', emoji: '🤖', gradient: 'from-blue-600 to-cyan-500' },
+      { id: 'scientist', emoji: '👨‍🔬', gradient: 'from-emerald-600 to-teal-500' },
+      { id: 'student', emoji: '👩‍🎓', gradient: 'from-violet-600 to-purple-500' },
+      { id: 'owl', emoji: '🦉', gradient: 'from-amber-600 to-orange-500' },
+      { id: 'brain', emoji: '🧠', gradient: 'from-rose-600 to-pink-500' },
+    ];
+
+  /** @type {Array<{id:number, subject:string, taskNum:number, title:string, description:string, difficulty:string, correct_answer:string, points:number, solution_text:string, code_template?:string}>} */
+    const tasks = [
+      {
+        id: 1,
+        subject: 'informatics',
+        taskNum: 1,
+        title: 'Графы и информационные модели',
+        description: `На рисунке схема дорог N-ского района изображена в виде графа, в таблице содержатся сведения о длине дорог в километрах. Поскольку таблицу и схему рисовали независимо, нумерация населённых пунктов в таблице никак не связана с буквенными обозначениями на графе.
+
+Известно, что дорога AB длиннее дороги BC. Какова длина дороги AG? Ответ запишите целым числом.`,
+        difficulty: 'easy',
+        correct_answer: '12',
+        points: 10,
+        solution_text: 'Сопоставляем вершины графа с таблицей, используя условие AB > BC. Находим единственное значение для AG — 12 км.',
+      },
+      {
+        id: 2,
+        subject: 'informatics',
+        taskNum: 7,
+        title: 'Кодирование растровой графики',
+        description: `Автоматическая фотокамера делает растровые изображения размером 1024×768 пикселей. Для хранения используется сжатие, объём файла не превышает 900 Кбайт. Сколько цветов можно использовать в палитре, если на кодирование одного пикселя отводится не более 12 бит?`,
+        difficulty: 'medium',
+        correct_answer: '4096',
+        points: 20,
+        solution_text: 'V = 1024×768×b бит ≤ 900×8×1024×1024. Отсюда b ≤ 12. Число цветов = 2^12 = 4096.',
+      },
+      {
+        id: 3,
+        subject: 'informatics',
+        taskNum: 11,
+        title: 'Вычисление IP-адреса сети',
+        description: `Для узла с IP-адресом 192.168.32.12 задана маска 255.255.255.224. Определите адрес сети (последние три октета в виде трёх чисел через точку, например: 0.0.128).`,
+        difficulty: 'medium',
+        correct_answer: '192.168.32.0',
+        points: 20,
+        solution_text: 'Маска /27: последние 5 бит хоста обнуляем. 12 & ~31 = 0 в последнем октете. Адрес сети: 192.168.32.0',
+      },
+      {
+        id: 4,
+        subject: 'informatics',
+        taskNum: 13,
+        title: 'Количество путей в графе',
+        description: `Сколько различных путей из вершины A в вершину G существует в ориентированном графе, если из каждой вершины можно выйти только по стрелкам вправо или вниз по сетке 3×3?`,
+        difficulty: 'hard',
+        correct_answer: '6',
+        points: 30,
+        solution_text: 'Динамическое программирование на сетке: путей до G = сумма путей из соседей слева и сверху. Итого 6 путей.',
+      },
+      {
+        id: 5,
+        subject: 'informatics',
+        taskNum: 21,
+        title: 'Программирование: сумма чисел',
+        description: `Напишите программу, которая выводит сумму чисел от 1 до 10. В поле «Финальный ответ» введите полученное число.`,
+        difficulty: 'hard',
+        correct_answer: '55',
+        points: 35,
+        solution_text: 'Сумма 1+2+...+10 = 55. Можно использовать цикл или формулу n(n+1)/2.',
+        code_template: '# Выведите сумму чисел от 1 до 10\ns = 0\nfor i in range(1, 11):\n    s += i\nprint(s)',
+      },
+      {
+        id: 101,
+        subject: 'math',
+        taskNum: 1,
+        title: 'Планиметрия: треугольник',
+        description: `В треугольнике ABC угол C равен 90°, AC = 3, BC = 4. Найдите гипотенузу AB. Ответ — целое число.`,
+        difficulty: 'easy',
+        correct_answer: '5',
+        points: 10,
+        solution_text: 'По теореме Пифагора: AB = √(3² + 4²) = 5.',
+      },
+      {
+        id: 102,
+        subject: 'math',
+        taskNum: 6,
+        title: 'Уравнения и неравенства',
+        description: `Решите уравнение: 2x + 5 = 17. Запишите значение x.`,
+        difficulty: 'easy',
+        correct_answer: '6',
+        points: 10,
+        solution_text: '2x = 12, x = 6.',
+      },
+      {
+        id: 103,
+        subject: 'math',
+        taskNum: 12,
+        title: 'Экономическая задача',
+        description: `Цена товара увеличилась на 20% и стала 2400 рублей. Найдите первоначальную цену (в рублях, целое число).`,
+        difficulty: 'medium',
+        correct_answer: '2000',
+        points: 20,
+        solution_text: '1,2x = 2400, x = 2000.',
+      },
+      {
+        id: 104,
+        subject: 'math',
+        taskNum: 13,
+        title: 'Стереометрия: объём',
+        description: `Найдите объём прямоугольного параллелепипеда с рёбрами 3, 4 и 5.`,
+        difficulty: 'medium',
+        correct_answer: '60',
+        points: 20,
+        solution_text: 'V = 3 × 4 × 5 = 60.',
+      },
+      {
+        id: 105,
+        subject: 'math',
+        taskNum: 18,
+        title: 'Задача с параметром',
+        description: `При каком наименьшем целом a уравнение x² − 2x + a = 0 имеет два различных корня?`,
+        difficulty: 'hard',
+        correct_answer: '0',
+        points: 30,
+        solution_text: 'D = 4 − 4a > 0, a < 1. Наименьшее целое a = 0.',
+      },
+    ];
+
+    const STORAGE_KEY = 'egeTrainerProgress';
+    const ELO_PENALTY = 5;
+    const GRADE_LABELS = {
+      '': 'Не указан',
+      '10': '10 класс',
+      '11': '11 класс',
+      graduate: 'Выпускник',
+    };
+
+    const DEFAULT_STATE = {
+      score: 0,
+      solvedIds: [],
+      streak: 0,
+      bestStreak: 0,
+      lastActiveDate: null,
+      activity: {},
+      todayDate: null,
+      todayCount: 0,
+      nickname: 'Гость',
+      grade: '',
+      avatarId: 'robot',
+      currentSubject: 'informatics',
+      totalAttempts: 0,
+      correctAttempts: 0,
+    };
+
+    const SUBJECT_LABELS = { informatics: 'Информатика', math: 'Математика (профиль)' };
+
+    const DIFFICULTY_LABELS = {
+      easy: { text: 'Легко', class: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
+      medium: { text: 'Средне', class: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+      hard: { text: 'Сложно', class: 'bg-rose-500/15 text-rose-400 border-rose-500/30' },
+    };
+
+    const STATUS_LABELS = {
+      solved: { text: 'Решено', dot: 'bg-emerald-500' },
+      new: { text: 'Новая', dot: 'bg-slate-500' },
+    };
+
+    const LEVEL_COLORS = [
+      'bg-slate-800/80 border-slate-700/50',
+      'bg-emerald-950 border-emerald-900/50',
+      'bg-emerald-800/80 border-emerald-700/50',
+      'bg-emerald-600 border-emerald-500/50',
+      'bg-emerald-400 border-emerald-300/50 shadow-sm shadow-emerald-500/20',
+    ];
+
+    let state = loadState();
+    let currentView = 'tasks';
+    let activeTaskId = null;
+    let selectedTasks = new Set(['all']);
+    let selectedDifficulties = new Set(['all']);
+    let searchQuery = '';
+    let currentUser = null;
+    let supabase = null;
+    let pyodideInstance = null;
+    let pyodideLoadPromise = null;
+    let authMode = 'login';
+
+    // ——— Supabase ———
+    function initSupabase() {
+      if (window.supabase?.createClient) {
+        supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        supabase.auth.onAuthStateChange(async (_event, session) => {
+          currentUser = session?.user ?? null;
+          updateAuthUI();
+          if (currentUser) await loadProfileFromSupabase(currentUser.id);
+          else applyGuestState();
+        });
+        supabase.auth.getSession().then(({ data: { session } }) => {
+          currentUser = session?.user ?? null;
+          updateAuthUI();
+          if (currentUser) loadProfileFromSupabase(currentUser.id);
+        });
+      }
+    }
+
+    function profileRowFromState() {
+      return {
+        id: currentUser?.id,
+        nickname: state.nickname,
+        grade: state.grade,
+        avatar_id: state.avatarId,
+        score: state.score,
+        streak: state.streak,
+        best_streak: state.bestStreak,
+        solved_ids: state.solvedIds,
+        activity: state.activity,
+        last_active_date: state.lastActiveDate,
+        today_date: state.todayDate,
+        today_count: state.todayCount,
+        total_attempts: state.totalAttempts,
+        correct_attempts: state.correctAttempts,
+        current_subject: state.currentSubject,
+        updated_at: new Date().toISOString(),
+      };
+    }
+
+    function applyProfileRow(row) {
+      if (!row) return;
+      state.nickname = row.nickname ?? 'Гость';
+      state.grade = row.grade ?? '';
+      state.avatarId = row.avatar_id ?? 'robot';
+      state.score = Math.max(0, Number(row.score) || 0);
+      state.streak = Number(row.streak) || 0;
+      state.bestStreak = Number(row.best_streak) || 0;
+      state.solvedIds = Array.isArray(row.solved_ids) ? row.solved_ids : [];
+      state.activity = row.activity && typeof row.activity === 'object' ? row.activity : {};
+      state.lastActiveDate = row.last_active_date ?? null;
+      state.todayDate = row.today_date ?? null;
+      state.todayCount = Number(row.today_count) || 0;
+      state.totalAttempts = Number(row.total_attempts) || 0;
+      state.correctAttempts = Number(row.correct_attempts) || 0;
+      state.currentSubject = row.current_subject === 'math' ? 'math' : 'informatics';
+      saveStateLocal();
+      setSubject(state.currentSubject, false);
+      refreshStatsUI();
+    }
+
+    async function loadProfileFromSupabase(userId) {
+      if (!supabase) return;
+      const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (error) {
+        console.warn('loadProfile:', error.message);
+        return;
+      }
+      if (data) applyProfileRow(data);
+      else {
+        await supabase.from('profiles').insert({ ...profileRowFromState(), id: userId });
+      }
+    }
+
+    async function syncProfileToSupabase() {
+      if (!supabase || !currentUser) {
+        saveStateLocal();
+        return;
+      }
+      const row = profileRowFromState();
+      const { error } = await supabase.from('profiles').upsert(row, { onConflict: 'id' });
+      if (error) console.warn('syncProfile:', error.message);
+      saveStateLocal();
+    }
+
+    async function persistProgress() {
+      await syncProfileToSupabase();
+      refreshStatsUI();
+    }
+
+    function applyGuestState() {
+      state = loadStateLocal();
+      updateAuthUI();
+      refreshStatsUI();
+    }
+
+    // ——— LocalStorage (офлайн / гость) ———
+    function createFreshState() {
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function loadStateLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return createFreshState();
+        const data = JSON.parse(raw);
+        return {
+          ...createFreshState(),
+          ...data,
+          score: Math.max(0, Number(data.score ?? data.rating ?? 0) || 0),
+          streak: Number(data.streak) || 0,
+          bestStreak: Number(data.bestStreak) || 0,
+          nickname: data.nickname || 'Гость',
+          grade: data.grade ?? '',
+          avatarId: data.avatarId || 'robot',
+          currentSubject: data.currentSubject === 'math' ? 'math' : 'informatics',
+          activity: data.activity || {},
+          solvedIds: Array.isArray(data.solvedIds) ? data.solvedIds : [],
+          totalAttempts: Number(data.totalAttempts) || 0,
+          correctAttempts: Number(data.correctAttempts) || 0,
+        };
+      } catch {
+        return createFreshState();
+      }
+    }
+
+    function loadState() {
+      return loadStateLocal();
+    }
+
+    function saveStateLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function saveState() {
+      saveStateLocal();
+      if (currentUser) syncProfileToSupabase();
+    }
+
+    function getAvatar(id) {
+      return AVATARS.find(a => a.id === id) || AVATARS[0];
+    }
+
+    function getTasksBySubject() {
+      return tasks.filter(t => t.subject === state.currentSubject);
+    }
+
+    function setSubject(subject, persist = true) {
+      state.currentSubject = subject;
+      selectedTasks = new Set(['all']);
+      selectedDifficulties = new Set(['all']);
+      document.querySelectorAll('#subject-switcher [data-subject]').forEach(btn => {
+        const active = btn.dataset.subject === subject;
+        btn.classList.toggle('is-active', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('bg-accent-blue/30', active);
+        btn.classList.toggle('border-accent-blue/40', active);
+        btn.classList.toggle('text-slate-400', !active);
+        btn.classList.toggle('border-transparent', !active);
+      });
+      const label = document.getElementById('sidebar-subject-label');
+      if (label) label.textContent = `${SUBJECT_LABELS[subject]} · 2026`;
+      renderTaskNumberFilters();
+      renderDifficultyFilters();
+      renderTasks();
+      refreshStatsUI();
+      if (persist) saveState();
+    }
+
+    // ——— Pyodide ———
+    async function ensurePyodide() {
+      const status = document.getElementById('pyodide-status');
+      if (pyodideInstance) return pyodideInstance;
+      if (!pyodideLoadPromise) {
+        if (typeof loadPyodide === 'undefined') {
+          if (status) status.textContent = 'Pyodide: недоступен';
+          throw new Error('Pyodide не загружен');
+        }
+        if (status) status.textContent = 'Pyodide: загрузка...';
+        pyodideLoadPromise = loadPyodide({ indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/' })
+          .then(py => {
+            pyodideInstance = py;
+            py.runPython(`import sys\nfrom io import StringIO\n`);
+            if (status) status.textContent = 'Pyodide: готов ✓';
+            return py;
+          });
+      }
+      return pyodideLoadPromise;
+    }
+
+    async function runPythonCode() {
+      const consoleEl = document.getElementById('python-console');
+      const code = document.getElementById('code-editor').value;
+      consoleEl.textContent = 'Выполнение...\n';
+      try {
+        const py = await ensurePyodide();
+        py.runPython(`
+_stdout = __import__('io').StringIO()
+_old_stdout = sys.stdout
+sys.stdout = _stdout
+`);
+        await py.runPythonAsync(code);
+        const out = py.runPython('sys.stdout.getvalue()');
+        py.runPython('sys.stdout = _old_stdout');
+        consoleEl.textContent = out || '(нет вывода)';
+      } catch (err) {
+        consoleEl.textContent = 'Ошибка:\n' + (err.message || String(err));
+      }
+    }
+
+    // ——— Auth UI ———
+    function updateAuthUI() {
+      const authSection = document.getElementById('auth-section');
+      const profileAuth = document.getElementById('profile-authenticated');
+      if (currentUser) {
+        authSection?.classList.add('hidden');
+        profileAuth?.classList.remove('hidden');
+        const emailEl = document.getElementById('profile-email');
+        if (emailEl) emailEl.textContent = currentUser.email || '';
+      } else {
+        authSection?.classList.remove('hidden');
+        profileAuth?.classList.add('hidden');
+      }
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('auth-tab-login').classList.toggle('bg-accent-blue/30', mode === 'login');
+      document.getElementById('auth-tab-login').classList.toggle('text-white', mode === 'login');
+      document.getElementById('auth-tab-login').classList.toggle('text-slate-400', mode !== 'login');
+      document.getElementById('auth-tab-register').classList.toggle('bg-accent-blue/30', mode === 'register');
+      document.getElementById('auth-tab-register').classList.toggle('text-white', mode === 'register');
+      document.getElementById('auth-tab-register').classList.toggle('text-slate-400', mode !== 'register');
+      document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Войти' : 'Зарегистрироваться';
+    }
+
+    async function handleAuthSubmit(e) {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const errEl = document.getElementById('auth-error');
+      const okEl = document.getElementById('auth-success');
+      errEl.classList.add('hidden');
+      okEl.classList.add('hidden');
+      if (!supabase) {
+        errEl.textContent = 'Supabase не инициализирован';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        if (authMode === 'register') {
+          const { error } = await supabase.auth.signUp({ email, password });
+          if (error) throw error;
+          okEl.textContent = 'Проверьте почту для подтверждения или войдите, если аккаунт уже активен.';
+          okEl.classList.remove('hidden');
+        } else {
+          const { error } = await supabase.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+        }
+      } catch (err) {
+        errEl.textContent = err.message || 'Ошибка авторизации';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    async function handleLogout() {
+      if (supabase) await supabase.auth.signOut();
+      currentUser = null;
+      updateAuthUI();
+    }
+
+    function renderAvatarPicker() {
+      const picker = document.getElementById('avatar-picker');
+      if (!picker) return;
+      picker.innerHTML = AVATARS.map(a => `
+        <button type="button" data-avatar-id="${a.id}" title="${a.id}"
+          class="avatar-option w-14 h-14 rounded-xl bg-gradient-to-br ${a.gradient} flex items-center justify-center text-2xl border border-slate-600/50 ${state.avatarId === a.id ? 'is-selected' : ''}">
+          ${a.emoji}
+        </button>`).join('');
+    }
+
+    function getInitials(name) {
+      const parts = String(name || 'Г').trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) return 'Г';
+      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+
+    function getGradeLabel(grade) {
+      return GRADE_LABELS[grade] ?? GRADE_LABELS[''];
+    }
+
+    function applyPenalty() {
+      const before = state.score;
+      state.score = Math.max(0, state.score - ELO_PENALTY);
+      return before - state.score;
+    }
+
+    function dateKey(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function todayKey() {
+      return dateKey(new Date());
+    }
+
+    function daysBetween(dateStrA, dateStrB) {
+      const a = new Date(dateStrA + 'T12:00:00');
+      const b = new Date(dateStrB + 'T12:00:00');
+      return Math.round((b - a) / (1000 * 60 * 60 * 24));
+    }
+
+    function formatScore(n) {
+      return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    }
+
+    function isSolved(taskId) {
+      return state.solvedIds.includes(taskId);
+    }
+
+    function getTaskStatus(taskId) {
+      return isSolved(taskId) ? 'solved' : 'new';
+    }
+
+    function normalizeAnswer(s) {
+      return String(s).trim().toLowerCase().replace(/\s+/g, '');
+    }
+
+    function getStreakMessage() {
+      const n = state.streak;
+      const word = pluralize(n, 'день', 'дня', 'дней');
+      return `🔥 Огненный стрик: ${n} ${word} подряд!`;
+    }
+
+    // ——— 6. Логика стриков ———
+    // Сегодня — без изменений; вчера — +1; пауза больше 2 дней — сброс на 1
+    function updateStreakOnCorrect() {
+      const today = todayKey();
+      const last = state.lastActiveDate;
+
+      if (last === today) return;
+
+      if (!last) {
+        state.streak = 1;
+      } else {
+        const gap = daysBetween(last, today);
+        if (gap === 1) {
+          state.streak += 1;
+        } else if (gap > 2) {
+          state.streak = 1;
+        } else {
+          state.streak = 1;
+        }
+      }
+
+      state.lastActiveDate = today;
+      if (state.streak > state.bestStreak) {
+        state.bestStreak = state.streak;
+      }
+    }
+
+    function registerActivity() {
+      const key = todayKey();
+      state.activity[key] = (state.activity[key] || 0) + 1;
+      if (state.todayDate !== key) {
+        state.todayDate = key;
+        state.todayCount = 1;
+      } else {
+        state.todayCount += 1;
+      }
+    }
+
+    function countToLevel(count) {
+      if (!count) return 0;
+      if (count === 1) return 1;
+      if (count <= 3) return 2;
+      if (count <= 5) return 3;
+      return 4;
+    }
+
+    function buildStreakGrid(containerId) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+
+      const weeks = 12;
+      const totalDays = weeks * 7;
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - totalDays + 1);
+
+      let activeDays = 0;
+      let html = '<div class="flex gap-1 min-w-max">';
+
+      for (let w = 0; w < weeks; w++) {
+        html += '<div class="flex flex-col gap-1">';
+        for (let d = 0; d < 7; d++) {
+          const dayIndex = w * 7 + d;
+          const date = new Date(start);
+          date.setDate(start.getDate() + dayIndex);
+          const key = dateKey(date);
+          const count = state.activity[key] || 0;
+          const level = countToLevel(count);
+          if (count > 0) activeDays++;
+          const label = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+          html += `<div class="streak-cell w-3 h-3 rounded-sm border ${LEVEL_COLORS[level]}" title="${label}: ${count} ${pluralize(count, 'задача', 'задачи', 'задач')}"></div>`;
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+      container.innerHTML = html;
+
+      const summaryEl = containerId === 'streak-grid'
+        ? document.getElementById('streak-summary')
+        : document.getElementById('profile-streak-summary');
+      if (summaryEl) {
+        summaryEl.textContent = `За последние 12 недель: ${activeDays} активных дней`;
+      }
+    }
+
+    function refreshProfileUI() {
+      const nick = state.nickname || 'Гость';
+      const gradeLabel = getGradeLabel(state.grade);
+      const av = getAvatar(state.avatarId);
+
+      document.getElementById('sidebar-nickname').textContent = nick;
+      document.getElementById('sidebar-grade').textContent = gradeLabel;
+      const sideAv = document.getElementById('sidebar-avatar');
+      sideAv.textContent = av.emoji;
+      sideAv.className = `w-9 h-9 rounded-full bg-gradient-to-br ${av.gradient} flex items-center justify-center text-lg shrink-0`;
+
+      const profileName = document.getElementById('profile-display-name');
+      const profileGrade = document.getElementById('profile-display-grade');
+      const profileAvatar = document.getElementById('profile-avatar');
+      if (profileName) profileName.textContent = nick;
+      if (profileGrade) profileGrade.textContent = gradeLabel;
+      if (profileAvatar) {
+        profileAvatar.textContent = av.emoji;
+        profileAvatar.className = `w-20 h-20 rounded-2xl bg-gradient-to-br ${av.gradient} flex items-center justify-center text-4xl shrink-0`;
+      }
+      renderAvatarPicker();
+
+      const nickInput = document.getElementById('profile-nickname');
+      const gradeSelect = document.getElementById('profile-grade');
+      if (nickInput && document.activeElement !== nickInput) nickInput.value = nick;
+      if (gradeSelect && document.activeElement !== gradeSelect) gradeSelect.value = state.grade;
+    }
+
+    function refreshStatsUI() {
+      const subjectTasks = getTasksBySubject();
+      const solvedInSubject = state.solvedIds.filter(id => subjectTasks.some(t => t.id === id)).length;
+      const remaining = subjectTasks.length - solvedInSubject;
+      const uniqueTypes = new Set(subjectTasks.map(t => t.taskNum)).size;
+      const accuracy = state.totalAttempts
+        ? Math.round((state.correctAttempts / state.totalAttempts) * 100) + '%'
+        : '—';
+
+      document.getElementById('elo-rating').textContent = formatScore(state.score);
+      document.getElementById('streak-count').textContent = state.streak;
+      document.getElementById('best-streak').textContent = state.bestStreak;
+      document.getElementById('stat-solved-total').textContent = solvedInSubject;
+      document.getElementById('stat-today-solved').textContent =
+        state.todayDate === todayKey() ? state.todayCount : 0;
+      document.getElementById('stat-accuracy').textContent = accuracy;
+      document.getElementById('stat-total-tasks').textContent = subjectTasks.length;
+      document.getElementById('stat-task-types').textContent = uniqueTypes;
+      document.getElementById('stat-remaining').textContent = Math.max(0, remaining);
+      document.getElementById('stat-best-streak').textContent = state.bestStreak;
+
+      const eloHint = document.getElementById('elo-hint');
+      if (eloHint) {
+        eloHint.textContent = state.score > 0
+          ? `Заработано за ${state.solvedIds.length} ${pluralize(state.solvedIds.length, 'задачу', 'задачи', 'задач')}`
+          : 'Решайте задачи, чтобы заработать очки';
+        eloHint.className = state.score > 0
+          ? 'text-sm text-accent-green mt-2'
+          : 'text-sm text-slate-500 mt-2';
+      }
+
+      const profileScore = document.getElementById('profile-score');
+      if (profileScore) profileScore.textContent = formatScore(state.score);
+
+      const profileMsg = document.getElementById('profile-streak-message');
+      if (profileMsg) profileMsg.textContent = getStreakMessage();
+
+      const profileStreakDisplay = document.getElementById('profile-streak-display');
+      if (profileStreakDisplay) profileStreakDisplay.textContent = state.streak;
+
+      const profileSolved = document.getElementById('profile-solved-count');
+      if (profileSolved) profileSolved.textContent = state.solvedIds.length;
+
+      refreshProfileUI();
+      buildStreakGrid('streak-grid');
+      buildStreakGrid('profile-streak-grid');
+    }
+
+    async function saveProfileFromForm(e) {
+      e.preventDefault();
+      const nick = document.getElementById('profile-nickname').value.trim() || 'Гость';
+      state.nickname = nick;
+      state.grade = document.getElementById('profile-grade').value;
+      await syncProfileToSupabase();
+      refreshProfileUI();
+
+      const toast = document.getElementById('profile-save-toast');
+      toast.classList.remove('hidden');
+      setTimeout(() => toast.classList.add('hidden'), 2500);
+    }
+
+    // ——— Filters ———
+    function renderTaskNumberFilters() {
+      const container = document.getElementById('task-number-filters');
+      const nums = [...new Set(getTasksBySubject().map(t => t.taskNum))].sort((a, b) => a - b);
+      const activeAll = selectedTasks.has('all');
+      let html = `<button data-task="all" data-filter-type="all" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border ${activeAll ? 'is-active bg-accent-blue/20 border-accent-blue text-accent-blue' : 'border-slate-600/50 text-slate-400 hover:border-slate-500 hover:bg-slate-700/20'}">Все</button>`;
+      nums.forEach(n => {
+        const active = selectedTasks.has(String(n));
+        html += `<button data-task="${n}" data-filter-type="task" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border ${active ? 'is-active bg-accent-blue/20 border-accent-blue text-accent-blue' : 'border-slate-600/50 text-slate-400 hover:border-slate-500 hover:bg-slate-700/20'}">Задание ${n}</button>`;
+      });
+      container.innerHTML = html;
+    }
+
+    function renderDifficultyFilters() {
+      const container = document.getElementById('difficulty-filters');
+      const options = [
+        { key: 'all', label: 'Все', active: 'bg-accent-blue/20 border-accent-blue text-accent-blue' },
+        { key: 'easy', label: 'Легко', active: 'bg-emerald-500/20 border-emerald-500 text-emerald-400' },
+        { key: 'medium', label: 'Средне', active: 'bg-amber-500/20 border-amber-500 text-amber-400' },
+        { key: 'hard', label: 'Сложно', active: 'bg-rose-500/20 border-rose-500 text-rose-400' },
+      ];
+      const inactive = 'border-slate-600/50 text-slate-400 hover:border-slate-500';
+      container.innerHTML = options.map(o => {
+        const active = selectedDifficulties.has(o.key);
+        return `<button data-diff="${o.key}" data-filter-type="${o.key}" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border ${active ? 'is-active ' + o.active : inactive}">${o.label}</button>`;
+      }).join('');
+    }
+
+    function getFilteredTasks() {
+      return getTasksBySubject().filter(t => {
+        const taskMatch = selectedTasks.has('all') || selectedTasks.has(String(t.taskNum));
+        const diffMatch = selectedDifficulties.has('all') || selectedDifficulties.has(t.difficulty);
+        const q = searchQuery.toLowerCase();
+        const searchMatch = !q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
+        return taskMatch && diffMatch && searchMatch;
+      });
+    }
+
+    function renderTasks() {
+      const tasks = getFilteredTasks();
+      const tbody = document.getElementById('task-table-body');
+      document.getElementById('task-count-label').textContent =
+        `Показано ${tasks.length} ${pluralize(tasks.length, 'задача', 'задачи', 'задач')}`;
+
+      if (tasks.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="px-6 py-12 text-center text-slate-500">Задачи не найдены. Измените фильтры.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = tasks.map(t => {
+        const diff = DIFFICULTY_LABELS[t.difficulty];
+        const statusKey = getTaskStatus(t.id);
+        const status = STATUS_LABELS[statusKey];
+        const selected = activeTaskId === t.id ? ' selected' : '';
+        return `
+          <tr class="task-row border-b border-slate-700/30 transition cursor-pointer${selected}" data-task-id="${t.id}">
+            <td class="px-6 py-4 text-slate-500 font-mono">${String(t.id).padStart(3, '0')}</td>
+            <td class="px-6 py-4"><p class="font-medium text-white">${t.title}</p></td>
+            <td class="px-6 py-4">
+              <span class="inline-flex px-2 py-0.5 rounded text-xs font-medium bg-blue-500/10 text-accent-blue border border-blue-500/20">Задание ${t.taskNum}</span>
+            </td>
+            <td class="px-6 py-4">
+              <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium border ${diff.class}">${diff.text}</span>
+            </td>
+            <td class="px-6 py-4">
+              <span class="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                <span class="w-2 h-2 rounded-full ${status.dot}"></span>${status.text}
+              </span>
+            </td>
+            <td class="px-6 py-4 text-right">
+              <span class="text-accent-blue text-sm font-medium">Решить →</span>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function pluralize(n, one, few, many) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod100 >= 11 && mod100 <= 14) return many;
+      if (mod10 === 1) return one;
+      if (mod10 >= 2 && mod10 <= 4) return few;
+      return many;
+    }
+
+    // ——— Split-screen с анимацией ———
+    function openTaskSolver(taskId) {
+      const task = tasks.find(t => t.id === taskId);
+      if (!task) return;
+
+      activeTaskId = taskId;
+      const diff = DIFFICULTY_LABELS[task.difficulty];
+      const solver = document.getElementById('task-solver');
+      const main = document.getElementById('main-content');
+      const pyWs = document.getElementById('python-workspace');
+
+      if (task.subject === 'informatics') {
+        pyWs.classList.remove('hidden');
+        const editor = document.getElementById('code-editor');
+        editor.value = task.code_template || '# Ваш код на Python\n';
+        ensurePyodide().catch(() => {});
+      } else {
+        pyWs.classList.add('hidden');
+      }
+
+      document.getElementById('solver-task-badge').textContent = `Задание ${task.taskNum}`;
+      document.getElementById('solver-diff-badge').textContent = diff.text;
+      document.getElementById('solver-diff-badge').className =
+        `inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium border ${diff.class}`;
+      document.getElementById('solver-points-badge').textContent = `+${task.points} Elo · −${ELO_PENALTY} за ошибку`;
+      document.getElementById('solver-title').textContent = task.title;
+      document.getElementById('solver-text').textContent = task.description;
+      document.getElementById('solver-solution').textContent = task.solution_text;
+
+      const input = document.getElementById('answer-input');
+      input.value = '';
+      input.disabled = false;
+      document.getElementById('check-answer-btn').disabled = false;
+
+      hideFeedback();
+      if (isSolved(taskId)) showSolutionOnly();
+
+      main.classList.add('view-exit');
+      setTimeout(() => {
+        main.classList.add('hidden');
+        main.classList.remove('view-exit');
+        solver.classList.remove('hidden');
+        solver.setAttribute('aria-hidden', 'false');
+        requestAnimationFrame(() => solver.classList.add('solver-visible'));
+      }, 180);
+
+      document.getElementById('header-action-btn').classList.remove('hidden');
+      document.getElementById('page-title').textContent = task.title;
+      document.getElementById('page-subtitle').textContent = `Задание ${task.taskNum} · ${diff.text}`;
+      renderTasks();
+    }
+
+    function closeTaskSolver() {
+      activeTaskId = null;
+      const solver = document.getElementById('task-solver');
+      const main = document.getElementById('main-content');
+
+      solver.classList.remove('solver-visible');
+      solver.setAttribute('aria-hidden', 'true');
+      hideFeedback();
+
+      setTimeout(() => {
+        solver.classList.add('hidden');
+        document.getElementById('header-action-btn').classList.add('hidden');
+        if (currentView === 'tasks') {
+          main.classList.remove('hidden');
+          main.classList.add('view-panel');
+          document.getElementById('page-title').textContent = 'Панель управления';
+          document.getElementById('page-subtitle').textContent =
+            `Привет, ${state.nickname}! Продолжайте подготовку к ЕГЭ.`;
+        }
+        renderTasks();
+      }, 320);
+    }
+
+    function hideFeedback() {
+      const fb = document.getElementById('answer-feedback');
+      fb.classList.add('hidden');
+      fb.textContent = '';
+      document.getElementById('solution-block').classList.add('hidden');
+    }
+
+    function showSolutionOnly() {
+      document.getElementById('solution-block').classList.remove('hidden');
+      const fb = document.getElementById('answer-feedback');
+      fb.classList.remove('hidden');
+      fb.className = 'rounded-lg px-4 py-3 text-sm mb-4 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+      fb.innerHTML = '<p class="font-medium">Задача уже решена ранее — разбор доступен.</p>';
+    }
+
+    // ——— Проверка ответа (+ штраф −5 Elo) ———
+    async function checkAnswer() {
+      const task = tasks.find(t => t.id === activeTaskId);
+      if (!task) return;
+
+      const userAnswer = document.getElementById('answer-input').value;
+      const fb = document.getElementById('answer-feedback');
+      const correct = normalizeAnswer(userAnswer) === normalizeAnswer(task.correct_answer);
+
+      state.totalAttempts += 1;
+      fb.classList.remove('hidden', 'toast-shake');
+
+      if (correct) {
+        state.correctAttempts += 1;
+        fb.className = 'rounded-lg px-4 py-3 text-sm mb-4 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+        fb.innerHTML = '<p class="font-semibold">✓ Правильно!</p><p class="text-emerald-300/80 mt-1 text-xs">Отличная работа — смотрите разбор ниже.</p>';
+        document.getElementById('solution-block').classList.remove('hidden');
+
+        if (!isSolved(task.id)) {
+          state.solvedIds.push(task.id);
+          state.score += task.points;
+        }
+
+        updateStreakOnCorrect();
+        registerActivity();
+        await persistProgress();
+        renderTasks();
+      } else {
+        const deducted = applyPenalty();
+        await persistProgress();
+
+        fb.className = 'rounded-lg px-4 py-3 text-sm mb-4 bg-rose-500/15 border border-rose-500/40 toast-shake';
+        fb.innerHTML = `
+          <p class="font-semibold text-rose-300">✗ Неверно, попробуй еще раз!</p>
+          <p class="mt-2 flex items-center gap-2 text-rose-200/90">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-rose-500/20 text-xs font-bold">−${deducted || ELO_PENALTY}</span>
+            <span>Рейтинг Elo: <strong class="text-white">${formatScore(state.score)}</strong>${deducted === 0 ? ' (уже минимум)' : ''}</span>
+          </p>`;
+        document.getElementById('solution-block').classList.add('hidden');
+
+        const eloEl = document.getElementById('elo-rating');
+        eloEl.classList.add('text-rose-400');
+        setTimeout(() => eloEl.classList.remove('text-rose-400'), 600);
+      }
+
+      requestAnimationFrame(() => fb.classList.remove('toast-shake'));
+    }
+
+    // ——— Переключение вкладок (плавное) ———
+    function showPanel(panel) {
+      if (!panel || panel.classList.contains('hidden')) {
+        panel.classList.remove('hidden');
+        panel.classList.add('view-panel');
+      }
+    }
+
+    function hidePanel(panel) {
+      if (panel) panel.classList.add('hidden');
+    }
+
+    function switchView(view) {
+      if (view === currentView && !activeTaskId) return;
+
+      const solver = document.getElementById('task-solver');
+      if (activeTaskId) {
+        solver.classList.remove('solver-visible');
+        solver.classList.add('hidden');
+        solver.setAttribute('aria-hidden', 'true');
+        activeTaskId = null;
+        document.getElementById('header-action-btn').classList.add('hidden');
+        hideFeedback();
+      }
+
+      currentView = view;
+      const main = document.getElementById('main-content');
+      const rating = document.getElementById('view-rating');
+      const profile = document.getElementById('view-profile');
+
+      const titles = {
+        tasks: ['Панель управления', `Привет, ${state.nickname}! Продолжайте подготовку к ЕГЭ.`],
+        rating: ['Рейтинг', 'Сравните свой прогресс с другими участниками.'],
+        profile: ['Мой профиль', 'Настройки и статистика вашего аккаунта.'],
+      };
+
+      document.querySelectorAll('.nav-item').forEach(btn => {
+        const active = btn.dataset.view === view;
+        btn.classList.toggle('active', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('text-slate-300', !active);
+      });
+
+      hidePanel(main);
+      hidePanel(rating);
+      hidePanel(profile);
+
+      if (view === 'tasks') showPanel(main);
+      else if (view === 'rating') showPanel(rating);
+      else if (view === 'profile') {
+        showPanel(profile);
+        updateAuthUI();
+        refreshStatsUI();
+      }
+
+      const [title, subtitle] = titles[view] || titles.tasks;
+      document.getElementById('page-title').textContent = title;
+      document.getElementById('page-subtitle').textContent = subtitle;
+    }
+
+    // ——— Event listeners ———
+    document.getElementById('sidebar-nav').addEventListener('click', e => {
+      const btn = e.target.closest('[data-view]');
+      if (btn) switchView(btn.dataset.view);
+    });
+
+    document.getElementById('header-action-btn').addEventListener('click', closeTaskSolver);
+
+    document.getElementById('task-table-body').addEventListener('click', e => {
+      const row = e.target.closest('[data-task-id]');
+      if (row) openTaskSolver(Number(row.dataset.taskId));
+    });
+
+    document.getElementById('check-answer-btn').addEventListener('click', checkAnswer);
+    document.getElementById('answer-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter') checkAnswer();
+    });
+
+    document.getElementById('task-number-filters').addEventListener('click', e => {
+      const btn = e.target.closest('[data-task]');
+      if (!btn) return;
+      const key = btn.dataset.task;
+      if (key === 'all') {
+        selectedTasks = new Set(['all']);
+      } else {
+        selectedTasks.delete('all');
+        if (selectedTasks.has(key)) selectedTasks.delete(key);
+        else selectedTasks.add(key);
+        if (selectedTasks.size === 0) selectedTasks.add('all');
+      }
+      renderTaskNumberFilters();
+      renderTasks();
+    });
+
+    document.getElementById('difficulty-filters').addEventListener('click', e => {
+      const btn = e.target.closest('[data-diff]');
+      if (!btn) return;
+      const key = btn.dataset.diff;
+      if (key === 'all') {
+        selectedDifficulties = new Set(['all']);
+      } else {
+        selectedDifficulties.delete('all');
+        if (selectedDifficulties.has(key)) selectedDifficulties.delete(key);
+        else selectedDifficulties.add(key);
+        if (selectedDifficulties.size === 0) selectedDifficulties.add('all');
+      }
+      renderDifficultyFilters();
+      renderTasks();
+    });
+
+    document.getElementById('search-input').addEventListener('input', e => {
+      searchQuery = e.target.value.trim();
+      renderTasks();
+    });
+
+    document.getElementById('profile-form').addEventListener('submit', saveProfileFromForm);
+    document.getElementById('auth-form').addEventListener('submit', handleAuthSubmit);
+    document.getElementById('auth-tab-login').addEventListener('click', () => setAuthMode('login'));
+    document.getElementById('auth-tab-register').addEventListener('click', () => setAuthMode('register'));
+    document.getElementById('logout-btn').addEventListener('click', handleLogout);
+    document.getElementById('run-code-btn').addEventListener('click', runPythonCode);
+    document.getElementById('subject-switcher').addEventListener('click', e => {
+      const btn = e.target.closest('[data-subject]');
+      if (btn) setSubject(btn.dataset.subject);
+    });
+    document.addEventListener('click', e => {
+      const btn = e.target.closest('[data-avatar-id]');
+      if (!btn || !document.getElementById('avatar-picker')?.contains(btn)) return;
+      state.avatarId = btn.dataset.avatarId;
+      renderAvatarPicker();
+      refreshProfileUI();
+    });
+
+    // ——— Init ———
+    initSupabase();
+    renderAvatarPicker();
+    setSubject(state.currentSubject, false);
+    refreshStatsUI();
+    renderTaskNumberFilters();
+    renderDifficultyFilters();
+    renderTasks();
+    updateAuthUI();
+    document.getElementById('page-subtitle').textContent =
+      `Привет, ${state.nickname}! Продолжайте подготовку к ЕГЭ.`;
+  </script>
+</body>
+</html>
